@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Jay Vyas — Coming Soon</title>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #000000;
+      color: #ffffff;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      touch-action: none;
+      cursor: crosshair;
+    }
+
+    .hud {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 10;
+    }
+
+    .hud-item {
+      position: fixed;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      font-size: 11px;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: rgba(194, 211, 205, 0.72);
+      line-height: 1.4;
+    }
+
+    .hud-tl {
+      top: 24px;
+      left: 28px;
+      color: rgba(255, 255, 255, 0.85);
+      font-weight: 600;
+    }
+
+    .hud-bl {
+      bottom: 24px;
+      left: 28px;
+      color: rgba(255, 255, 255, 0.78);
+    }
+
+    .hud-br {
+      bottom: 24px;
+      right: 28px;
+      text-align: right;
+      color: rgba(194, 211, 205, 0.65);
+    }
+
+    @media (max-width: 640px) {
+      .hud-item {
+        font-size: 10px;
+        letter-spacing: 0.12em;
+      }
+      .hud-tl { top: 18px; left: 18px; }
+      .hud-bl { bottom: 18px; left: 18px; }
+      .hud-br { bottom: 18px; right: 18px; max-width: 56vw; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+
+  <div class="hud" aria-hidden="true">
+    <div class="hud-item hud-tl">JAYVYAS.CV</div>
+    <div class="hud-item hud-bl">Jay Vyas</div>
+    <div class="hud-item hud-br">Touch or Move Cursor to Distort</div>
+  </div>
+
+  <script>
+    (() => {
+      const canvas = document.getElementById("scene");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      const offscreen = document.createElement("canvas");
+      const offCtx = offscreen.getContext("2d", { willReadFrequently: true });
+
+      let vw = 0;
+      let vh = 0;
+      let dpr = 1;
+      let particles = [];
+
+      const pointer = {
+        x: -9999,
+        y: -9999,
+        px: -9999,
+        py: -9999,
+        vx: 0,
+        vy: 0,
+        active: false
+      };
+
+      const PHYSICS = {
+        spring: 0.075,
+        friction: 0.84,
+        repelStrength: 16,
+        swirlStrength: 0.42,
+        velocityTransfer: 0.35
+      };
+
+      function getRepelRadius() {
+        return Math.max(85, Math.min(155, Math.min(vw, vh) * 0.18));
+      }
+
+      function buildParticles() {
+        vw = window.innerWidth;
+        vh = window.innerHeight;
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+        canvas.width = Math.floor(vw * dpr);
+        canvas.height = Math.floor(vh * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        offscreen.width = vw;
+        offscreen.height = vh;
+        offCtx.clearRect(0, 0, vw, vh);
+
+        const mainSize = Math.max(36, Math.min(vw * 0.115, 136));
+        const subSize = Math.max(12, Math.min(mainSize * 0.22, 26));
+        const centerX = vw * 0.5;
+        const centerY = vh * 0.48;
+
+        offCtx.textAlign = "center";
+        offCtx.textBaseline = "middle";
+
+        // Sample main heading: COMING SOON
+        offCtx.fillStyle = "#ffffff";
+        offCtx.font = `900 ${mainSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif`;
+        offCtx.fillText("COMING SOON", centerX, centerY - mainSize * 0.16);
+
+        // Sample subtext: J A Y   V Y A S
+        offCtx.fillStyle = "#c2d3cd";
+        offCtx.font = `600 ${subSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif`;
+        offCtx.fillText("J A Y   V Y A S", centerX, centerY + mainSize * 0.52);
+
+        const imgData = offCtx.getImageData(0, 0, vw, vh).data;
+
+        // Adaptive step so desktop & mobile both yield ~2500-6000 particles
+        let step = vw < 600 ? 3 : 4;
+        if (vw > 1400) step = 5;
+
+        const nextParticles = [];
+        for (let y = 0; y < vh; y += step) {
+          for (let x = 0; x < vw; x += step) {
+            const idx = (y * vw + x) * 4;
+            const a = imgData[idx + 3];
+            if (a > 110) {
+              const r = imgData[idx];
+              const g = imgData[idx + 1];
+              const b = imgData[idx + 2];
+              const isWhite = r > 230 && g > 230 && b > 230;
+              const size = isWhite
+                ? (step <= 3 ? 1.85 : 2.2)
+                : (step <= 3 ? 1.65 : 1.9);
+
+              nextParticles.push({
+                x: x + (Math.random() - 0.5) * 24,
+                y: y + (Math.random() - 0.5) * 24,
+                ox: x,
+                oy: y,
+                vx: 0,
+                vy: 0,
+                size,
+                color: isWhite ? "#ffffff" : "#c2d3cd"
+              });
+            }
+          }
+        }
+
+        particles = nextParticles;
+      }
+
+      function updatePointer(x, y, active) {
+        if (!pointer.active && active) {
+          pointer.px = x;
+          pointer.py = y;
+        } else {
+          pointer.px = pointer.x;
+          pointer.py = pointer.y;
+        }
+        pointer.x = x;
+        pointer.y = y;
+        pointer.vx = Math.max(-40, Math.min(40, x - pointer.px));
+        pointer.vy = Math.max(-40, Math.min(40, y - pointer.py));
+        pointer.active = active;
+      }
+
+      function clearPointer() {
+        pointer.active = false;
+        pointer.vx = 0;
+        pointer.vy = 0;
+      }
+
+      canvas.addEventListener("pointerdown", (e) => {
+        updatePointer(e.clientX, e.clientY, true);
+      });
+
+      window.addEventListener("pointermove", (e) => {
+        if (e.pointerType === "mouse" || e.buttons > 0 || pointer.active) {
+          updatePointer(e.clientX, e.clientY, true);
+        }
+      });
+
+      window.addEventListener("pointerup", (e) => {
+        if (e.pointerType !== "mouse") {
+          clearPointer();
+        }
+      });
+
+      window.addEventListener("pointercancel", clearPointer);
+      canvas.addEventListener("pointerleave", (e) => {
+        if (e.pointerType === "mouse") {
+          clearPointer();
+        }
+      });
+
+      // Fallback touch listeners for older mobile browsers
+      canvas.addEventListener("touchstart", (e) => {
+        if (e.touches.length > 0) {
+          updatePointer(e.touches[0].clientX, e.touches[0].clientY, true);
+        }
+      }, { passive: true });
+
+      canvas.addEventListener("touchmove", (e) => {
+        if (e.touches.length > 0) {
+          e.preventDefault();
+          updatePointer(e.touches[0].clientX, e.touches[0].clientY, true);
+        }
+      }, { passive: false });
+
+      canvas.addEventListener("touchend", clearPointer, { passive: true });
+
+      let resizeTimer = null;
+      window.addEventListener("resize", () => {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(buildParticles, 120);
+      });
+
+      function animate() {
+        ctx.fillStyle = "#000000";
+        ctx.fillRect(0, 0, vw, vh);
+
+        const radius = getRepelRadius();
+        const radiusSq = radius * radius;
+        const pActive = pointer.active;
+        const px = pointer.x;
+        const py = pointer.y;
+        const pvx = pointer.vx;
+        const pvy = pointer.vy;
+
+        // Decay pointer velocity when idle
+        pointer.vx *= 0.85;
+        pointer.vy *= 0.85;
+
+        // Batch by color for fast canvas rendering
+        ctx.fillStyle = "#ffffff";
+        for (let i = 0, len = particles.length; i < len; i++) {
+          const p = particles[i];
+
+          if (pActive) {
+            const dx = p.x - px;
+            const dy = p.y - py;
+            const distSq = dx * dx + dy * dy;
+
+            if (distSq < radiusSq && distSq > 0.0001) {
+              const dist = Math.sqrt(distSq);
+              const force = 1 - dist / radius;
+              const nx = dx / dist;
+              const ny = dy / dist;
+
+              // Outward repulsion + tangential swirl + cursor momentum
+              const push = force * force * PHYSICS.repelStrength;
+              const swirl = force * PHYSICS.swirlStrength * (Math.hypot(pvx, pvy) + 6);
+
+              p.vx += nx * push - ny * swirl + pvx * force * PHYSICS.velocityTransfer;
+              p.vy += ny * push + nx * swirl + pvy * force * PHYSICS.velocityTransfer;
+            }
+          }
+
+          // Spring back to origin with velocity drag
+          p.vx += (p.ox - p.x) * PHYSICS.spring;
+          p.vy += (p.oy - p.y) * PHYSICS.spring;
+          p.vx *= PHYSICS.friction;
+          p.vy *= PHYSICS.friction;
+          p.x += p.vx;
+          p.y += p.vy;
+
+          if (p.color === "#ffffff") {
+            ctx.fillRect(p.x - p.size * 0.5, p.y - p.size * 0.5, p.size, p.size);
+          }
+        }
+
+        ctx.fillStyle = "#c2d3cd";
+        for (let i = 0, len = particles.length; i < len; i++) {
+          const p = particles[i];
+          if (p.color !== "#ffffff") {
+            ctx.fillRect(p.x - p.size * 0.5, p.y - p.size * 0.5, p.size, p.size);
+          }
+        }
+
+        requestAnimationFrame(animate);
+      }
+
+      buildParticles();
+      requestAnimationFrame(animate);
+    })();
+  </script>
+</body>
+</html>
